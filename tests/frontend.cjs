@@ -115,6 +115,23 @@ test('device details use HA more-info events',async()=>{
   await salon().getByRole('button',{name:/Radiator · balcony/}).click();
   assert.match(await page.locator('#toast').textContent(),/climate.salon_radiator_1/);
 });
+test('radiator details update when only the last-contact sensor changes',async()=>{
+  await page.evaluate(()=>{
+    const id='sensor.balcony_last_seen';
+    demo.states[id]={entity_id:id,state:'unknown',attributes:{device_class:'timestamp'}};
+    demo.replace('climate.salon',null,{radiator_last_seen_entities:{'climate.salon_radiator_1':id}});
+    demo.refresh();
+  });
+  await salon().locator('summary').click();
+  const contact=salon().locator('[data-last-seen]');
+  assert.equal(await contact.count(),1);
+  assert.match(await contact.textContent(),/Last contact · Unknown/);
+  await page.evaluate(()=>{
+    demo.replace('sensor.balcony_last_seen','2026-12-01T12:15:00+00:00');
+    demo.refresh();
+  });
+  assert.match(await contact.textContent(),/Last contact · Dec 1, 2026/);
+});
 test('filters and search select the correct rooms',async()=>{
   await page.getByRole('button',{name:'Cooling',exact:true}).click();
   assert.equal(await page.locator('room-comfort-card').count(),1);

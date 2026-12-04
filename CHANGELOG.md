@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Show the last Zigbee contact for radiators with an enabled Zigbee2MQTT Last seen sensor in the full room card.
+
 ## 0.5.0
 
 - First versioned GitHub release, with MIT licensing and install/source ZIP assets.

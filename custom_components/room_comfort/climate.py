@@ -3,6 +3,7 @@
 from homeassistant.components.climate import ClimateEntity, ClimateEntityFeature, HVACAction, HVACMode
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import entity_registry as er
 
 from .entity import RoomEntity
 
@@ -72,6 +73,25 @@ class RoomThermostat(RoomEntity, ClimateEntity):
     def preset_mode(self):
         return "boost" if self.controller.boost_until is not None else "radiators"
 
+    def _radiator_last_seen_entities(self):
+        registry = er.async_get(self.controller.hass)
+        sensors = {}
+        for entity_id in self.controller.radiators:
+            radiator = registry.async_get(entity_id)
+            if not radiator or radiator.platform != "mqtt" or not radiator.device_id:
+                continue
+            for entry in er.async_entries_for_device(registry, radiator.device_id):
+                if (
+                    not entry.disabled
+                    and entry.domain == "sensor"
+                    and entry.platform == "mqtt"
+                    and entry.original_device_class == "timestamp"
+                    and "_last_seen_" in entry.unique_id
+                ):
+                    sensors[entity_id] = entry.entity_id
+                    break
+        return sensors
+
     @property
     def extra_state_attributes(self):
         c = self.controller
@@ -87,6 +107,7 @@ class RoomThermostat(RoomEntity, ClimateEntity):
             "control_devices": c.enabled,
             "room_sensor": c.config["temperature_sensor"],
             "radiators": c.radiators,
+            "radiator_last_seen_entities": self._radiator_last_seen_entities(),
             "air_conditioner": c.ac or None,
             "windows": c.config["windows"],
             "window_open_seconds": c.config["window_open_seconds"],
