@@ -131,6 +131,7 @@ test('radiator details update when only the last-contact sensor changes',async()
     demo.refresh();
   });
   assert.match(await contact.textContent(),/Last contact · Dec 1, 2026/);
+});
 test('selective window pauses label the chosen radiator and the return delay',async()=>{
   await page.evaluate(()=>{
     demo.replace('climate.salon',null,{window_paused_radiators:['climate.salon_radiator_1']});
