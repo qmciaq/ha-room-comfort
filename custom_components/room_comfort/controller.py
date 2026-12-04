@@ -1,6 +1,7 @@
 """Room lifecycle, state persistence, and interlocked device commands."""
 
 import asyncio
+from dataclasses import replace
 from datetime import timedelta
 import logging
 from math import isfinite
@@ -40,6 +41,7 @@ class RoomController:
         self.outdoor_status = None
         self.conditions = RoomConditions()
         self.condition_status = None
+        self.window_paused_radiators = set()
         self._condition_cancel = None
         self.pid = RoomPID(self.config["pid_kp"], self.config["pid_ki"], self.config["pid_kd"], self.config["pid_deadband"])
         self.heat_output = 0.0
@@ -192,7 +194,7 @@ class RoomController:
 
     @callback
     def async_start(self):
-        watched = [self.config["temperature_sensor"], *self.devices, *self.config["windows"], *self.config["presence_sensors"], self.config["outdoor_sensor"]]
+        watched = [self.config["temperature_sensor"], *self.devices, *self.config["windows"], *self.config["radiator_window_contacts"], *self.config["presence_sensors"], self.config["outdoor_sensor"]]
         watched = [entity_id for entity_id in watched if entity_id]
         self._unsubscribers = [
             async_track_state_change_event(self.hass, watched, self._schedule),
@@ -319,9 +321,14 @@ class RoomController:
                 self._ac_off_since = self.now()
             self._last_ac_mode = state.state
         values = lambda ids: {eid: state.state if (state := self._state(eid)) else None for eid in ids}
+        room_windows = self.config["windows"]
+        radiator_contacts = self.config["radiator_window_contacts"]
+        pause_room = self.mode != "cool" or self.config["window_pause_cooling"]
         self.condition_status = self.conditions.evaluate(
-            windows=values(self.config["windows"]), presence=values(self.config["presence_sensors"]),
-            now=self.now(), mode=self.mode, window_delay=self.config["window_open_seconds"],
+            windows=values([*room_windows, *radiator_contacts]),
+            room_windows=room_windows if pause_room else (),
+            presence=values(self.config["presence_sensors"]), now=self.now(), mode=self.mode,
+            window_delay=self.config["window_open_seconds"], window_close_delay=self.config["window_close_seconds"],
             pause_heat=self.config["pause_heat_when_empty"] and self.profile != "prewarming",
             pause_cool=self.config["pause_cool_when_empty"] and self.profile != "prewarming",
             heat_minutes=self.config["heat_absence_minutes"], cool_minutes=self.config["cool_absence_minutes"],
@@ -331,6 +338,12 @@ class RoomController:
             self._condition_cancel = None
         if self.conditions.next_check and not self._stopped:
             self._condition_cancel = async_call_later(self.hass, max(.05, self.conditions.next_check-self.now()), self._schedule)
+        self.window_paused_radiators = (
+            set(self.radiators).intersection(self.config["window_radiators"])
+            if self.mode == "heat" and self.conditions.blocked_windows.intersection(radiator_contacts)
+            else set()
+        )
+        radiators_available = set(self.radiators) - self.window_paused_radiators
         window_open = self.condition_status == "window_open"
         self.demand = calculate_demand(
             mode=self.mode, temperature=self.temperature, target=self.target,
@@ -345,7 +358,8 @@ class RoomController:
         if self.demand.boost_finished:
             self.boost_until = None
         self._pid_active = (self.config["control_method"] == "pid" and self.mode == "heat"
-                            and self.temperature is not None and not self.condition_status and not self.outdoor_status)
+                            and self.temperature is not None and bool(radiators_available)
+                            and not self.condition_status and not self.outdoor_status)
         if self._pid_active:
             self.heat_output = self.pid.update(self.temperature, self.target, self.now())
             self.demand = Demand(radiator_heat=self.heat_output > .03, ac_mode=self.demand.ac_mode,
@@ -353,7 +367,10 @@ class RoomController:
                 boost_finished=self.demand.boost_finished)
         else:
             self.pid.reset()
-            self.heat_output = 1.0 if self.demand.radiator_heat else 0.0
+            self.heat_output = 1.0 if self.demand.radiator_heat and radiators_available else 0.0
+        if not radiators_available and self.demand.radiator_heat:
+            status = "window_open" if self.demand.ac_mode == "off" else self.demand.status
+            self.demand = replace(self.demand, radiator_heat=False, status=status)
         if self.enabled:
             self.status = self.demand.status
             await self._apply()
@@ -404,7 +421,11 @@ class RoomController:
         return all((state := self._state(eid)) is not None and state.state == "off" for eid in entity_ids)
 
     async def _apply(self):
-        desired = {entity_id: "heat" if self._pid_active or self.demand.radiator_heat else "off" for entity_id in self.radiators}
+        desired = {
+            entity_id: "heat" if entity_id not in self.window_paused_radiators
+            and (self._pid_active or self.demand.radiator_heat) else "off"
+            for entity_id in self.radiators
+        }
         if self.ac:
             desired[self.ac] = self.demand.ac_mode
         # Stop all unwanted or incompatible modes before sending any start command.

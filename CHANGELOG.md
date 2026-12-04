@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Show the last Zigbee contact for radiators with an enabled Zigbee2MQTT Last seen sensor in the full room card.
+- Add selective radiator pauses and an optional cooling pause for room-wide window contacts. A confirmed closed contact now waits 30 seconds before resuming by default. Set the close delay to zero for immediate recovery.
 
 ## 0.5.0
 

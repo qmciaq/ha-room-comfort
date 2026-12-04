@@ -186,12 +186,24 @@ start disabled until you configure a sensor and enable them.
 
 ## Doors, windows and room presence
 
-Select **Door/window contacts** in the room configuration. Contacts must report
-`on` when open and `off` when closed. If a contact stays open for the configured
-**open delay** (default 10 seconds), the room requests radiator heating and AC Off.
-A shorter opening does not pause control. Closing resumes ordinary control,
-subject to AC cooldown. Unknown/unavailable contacts pause immediately because a
-closed window cannot be confirmed. Set zero seconds for immediate pause.
+Assign binary door/window contacts in the room configuration. Their state must be
+`on` when open and `off` when closed.
+
+- **Door/window contacts** pause all radiators and AC heating in this room.
+  They also pause AC cooling by default. Turn off **Room-wide contacts also
+  pause cooling** to keep cooling available.
+- **Contacts for selected radiators** pause only the radiators you select. Other
+  radiators and AC keep their ordinary control. Both groups can be configured
+  in the same room.
+- To pause multiple rooms from one contact, select that contact in each affected
+  room. Devices that Room Comfort controls follow their respective room settings.
+
+By default, the contact must stay open for **10 seconds** to pause and closed for
+**30 seconds** to resume. Both delays are configurable. Unknown or unavailable
+contacts pause their assigned devices immediately. Reopening cancels recovery.
+After recovery, the regular rules determine whether heating or cooling starts;
+the AC still respects its minimum off time. An interrupted room-wide heat boost
+ends. Observe-only rooms show the pause without sending commands.
 
 Select one or more binary **Room presence/motion sensors**. Any `on` means occupied;
 every selected sensor must be `off` before absence timers run. Configure separately:

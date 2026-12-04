@@ -81,13 +81,28 @@
   function warning(entity, hass) {
     const a = entity?.attributes || {};
     return unavailable(entity) || ["sensor_unavailable","outdoor_unavailable"].includes(a.demand_status) || Object.keys(a.device_errors || {}).length > 0 ||
-      [...(a.radiators || []), a.air_conditioner, ...(a.windows || [])].filter(Boolean).some(id => unavailable(hass?.states[id]));
+      [...(a.radiators || []), a.air_conditioner, ...(a.windows || []), ...(a.radiator_window_contacts || [])].filter(Boolean).some(id => unavailable(hass?.states[id]));
+  }
+  function windowSummary(a, language) {
+    const pl = language === "pl";
+    if (a.window_resuming) return pl ? "Okna zamknięte · oczekiwanie na wznowienie" : "Windows closed · waiting to resume";
+    if (a.window_paused_radiators?.length) {
+      return pl ? "Wybrane grzejniki wstrzymane przez okno" : "Window pause · selected radiators";
+    }
+    if (a.window_pending) {
+      return pl ? `Otwarte okno/drzwi · pauza po ${a.window_open_seconds} s` : `Door/window open · pause after ${a.window_open_seconds}s`;
+    }
+    return "";
   }
   function conditionSummary(a, language) {
     const pl=language==='pl', parts=[];
     const settings=a.outdoor_settings;
     if(settings?.outdoor_enabled)parts.push(`${pl?'Na zewnątrz':'Outside'} ${formatTemp(a.outdoor_temperature,language)}°C · ${pl?'Grzanie':'Heat'} < ${settings.outdoor_heat_below}°C · ${pl?'Chłodzenie':'Cool'} > ${settings.outdoor_cool_above}°C · ${a.outdoor_policy==='custom'?(pl?'własne':'room override'):(pl?'globalne':'global')}`);
-    if(a.windows?.length)parts.push(a.window_pending?(pl?`Otwarte okno/drzwi · pauza po ${a.window_open_seconds} s`:`Door/window open · pause after ${a.window_open_seconds}s`):(pl?`Okna/drzwi · opóźnienie ${a.window_open_seconds}s`:`Doors/windows · ${a.window_open_seconds}s delay`));
+    const windowNote = windowSummary(a, language);
+    if (windowNote) parts.push(windowNote);
+    else if (a.windows?.length || a.radiator_window_contacts?.length) {
+      parts.push(pl ? `Okna/drzwi · opóźnienie ${a.window_open_seconds}s` : `Doors/windows · ${a.window_open_seconds}s delay`);
+    }
     if(a.presence_sensors?.length){
       parts.push(a.room_occupied===true?(pl?'Obecność w pokoju':'Presence detected'):a.room_occupied===false?(pl?'Brak obecności':'No room presence'):(pl?'Obecność nieznana · komfort zachowany':'Presence unknown · keeping comfort'));
       parts.push(`${pl?'Pauza po':'Pause after'} ${a.pause_heat_when_empty?`${a.heat_absence_minutes}m ${pl?'grzanie':'heat'}`:''}${a.pause_heat_when_empty&&a.pause_cool_when_empty?' / ':''}${a.pause_cool_when_empty?`${a.cool_absence_minutes}m AC`:''}${!a.pause_heat_when_empty&&!a.pause_cool_when_empty?(pl?'wyłączona':'disabled'):''}`);
@@ -143,7 +158,7 @@
       const state = hass.states[this._config.entity];
       if (this._draft !== null && Number(state?.attributes.temperature) === this._draft) this._draft = null;
       const a = state?.attributes || {};
-      const relevant = [this._config.entity, a.room_sensor, a.control_switch, a.air_conditioner, ...(a.radiators || []), ...Object.values(a.radiator_last_seen_entities || {}), ...(a.windows || []), ...(a.presence_sensors || [])].filter(Boolean);
+      const relevant = [this._config.entity, a.room_sensor, a.control_switch, a.air_conditioner, ...(a.radiators || []), ...Object.values(a.radiator_last_seen_entities || {}), ...(a.windows || []), ...(a.radiator_window_contacts || []), ...(a.presence_sensors || [])].filter(Boolean);
       if (!old || relevant.some(id => old.states[id] !== hass.states[id]) || old.language !== hass.language) {
         if (!this._dragging && !this.shadowRoot.activeElement?.dataset.profileEntity && !this.shadowRoot.activeElement?.dataset.returnMode) this._render();
       }
@@ -200,7 +215,7 @@
       const output = this.shadowRoot.querySelector("[data-countdown]");
       if (output) output.textContent = `${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,"0")}`;
     }
-    _device(id, kind, t, lastSeenId) {
+    _device(id, kind, t, lastSeenId, paused = false) {
       const e = this._hass.states[id];
       const a = e?.attributes || {};
       const bad = unavailable(e);
@@ -213,7 +228,7 @@
       return `<button class="device" data-action="info" data-entity="${escape(id)}" title="${escape(id)}">
         <span class="device-icon ${bad ? "bad" : active ? "running" : ""}">${icon(kind === "radiator" ? "radiator" : kind === "ac" ? "ac" : "sensor")}</span>
         <span class="device-copy"><span>${escape(a.friendly_name || id)}</span><small>${escape(kind === "radiator" ? t.radiator : kind === "ac" ? t.ac : kind === "presence" ? (this._language === "pl" ? "Obecność" : "Presence") : t.window)}</small>${lastSeenId ? `<small data-last-seen>${t.lastSeen} · ${escape(lastContact)}</small>` : ""}</span>
-        <span class="device-state ${bad ? "bad" : ""}"><i class="dot ${active ? "running" : ""}"></i>${escape(stateName)}</span>
+        <span class="device-state ${bad ? "bad" : ""}"><i class="dot ${active ? "running" : ""}"></i>${escape(paused && !bad ? (this._language === "pl" ? "Pauza od okna" : "Window pause") : stateName)}</span>
       </button>`;
     }
     _renderCompact(entity) {
@@ -222,7 +237,7 @@
       const name=this._config.name||a.room_name||a.friendly_name;
       const status=statusTexts[this._language][a.controller_status]||a.controller_status;
       const details=conditionSummary(a,this._language);
-      const shortDetails=[a.outdoor_settings?.outdoor_enabled?`${formatTemp(a.outdoor_temperature,this._language)}°C ${pl?'na zewnątrz':'outside'}`:'',a.presence_sensors?.length?(a.room_occupied===true?(pl?'Obecność':'Occupied'):a.room_occupied===false?(pl?'Pusto':'Empty'):(pl?'Obecność nieznana':'Presence unknown')):'',a.window_pending?(pl?'Timer okna':'Window timer'):'' ].filter(Boolean).join(' · ');
+      const shortDetails=[a.outdoor_settings?.outdoor_enabled?`${formatTemp(a.outdoor_temperature,this._language)}°C ${pl?'na zewnątrz':'outside'}`:'',a.presence_sensors?.length?(a.room_occupied===true?(pl?'Obecność':'Occupied'):a.room_occupied===false?(pl?'Pusto':'Empty'):(pl?'Obecność nieznana':'Presence unknown')):'',windowSummary(a,this._language) ].filter(Boolean).join(' · ');
       const shortStatus=({heating:t.heating,cooling:t.cooling,boosting:t.boost,idle:pl?'Gotowe':'Idle',off:t.off})[a.controller_status] || (a.controller_status==='observe_only'?t.observe:(pl?'Wstrzymane':'Paused'));
       const canCool=Boolean(a.air_conditioner&&(a.hvac_modes||[]).includes('cool'));
       const coolBlocked=!canCool||unavailable(this._hass.states[a.air_conditioner])||!finite(a.current_temperature);
@@ -230,7 +245,7 @@
       const focusAction=this.shadowRoot.activeElement?.dataset.action;
       const style=`${sharedStyles}:host{min-width:0}.compact{background:var(--rc-bg);border:1px solid var(--rc-line);border-radius:16px;padding:16px;--rc-accent:${entity.state==='cool'?'#397e9b':entity.state==='heat'?'#b65c31':'#7b8478'}}.head{display:flex;align-items:center;justify-content:space-between;gap:8px}.name{font-size:14px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis}.head .icon-button{width:32px;height:32px;min-height:32px;border:0;color:var(--rc-muted)}.readings{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:12px 0}.current{font-size:26px;letter-spacing:-1px}.current small{font-size:11px;color:var(--rc-muted);letter-spacing:0}.target{display:flex;align-items:center;gap:5px;font-size:20px;font-variant-numeric:tabular-nums}.target .icon-button{width:34px;height:38px;min-height:44px;border:0}.target strong{min-width:42px;text-align:center;font-weight:500}.status{font-size:11px;color:var(--rc-accent);line-height:1.5;margin:8px 0}.modes{display:flex;gap:4px}.mode{flex:1;min-width:0;padding:7px 3px;border:1px solid var(--rc-line);border-radius:8px;background:transparent;color:var(--rc-muted);font-size:10px;display:flex;align-items:center;justify-content:center;gap:3px}.mode svg{width:14px;height:14px}.mode[aria-pressed=true]{background:var(--rc-tint);color:var(--rc-accent);border-color:var(--rc-accent)}.note{font-size:10px;color:var(--rc-muted);line-height:1.6;margin-top:9px}.bottom{display:flex;align-items:center;justify-content:space-between;margin-top:6px;gap:6px;font-size:10px;color:var(--rc-muted)}.bottom button{border:0;background:transparent;font-size:10px;color:inherit;padding:4px}.tile{padding:13px;width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;text-align:left}.tile>svg{display:none}.tile svg{color:var(--rc-accent);width:24px;height:24px}.tile-copy{flex:1;min-width:0}.tile .name{display:block}.tile .status{display:block;margin:4px 0 0;font-size:10px}.tile-temp{text-align:right;white-space:nowrap;font-size:22px}.tile-temp small{display:block;color:var(--rc-muted);font-size:10px;margin-top:3px}.error{margin-top:8px}@media(max-width:240px){.compact{padding:11px}.readings{flex-direction:column;align-items:flex-start;gap:0}.tile{gap:6px}.tile-temp{font-size:18px}.modes{gap:2px}.mode svg{display:none}}`;
       if(this._config.layout==='tile'){
-        this.shadowRoot.innerHTML=`<style>${style}</style><button class="compact tile" data-action="info" aria-label="${escape(name)} · ${t.details}" title="${escape(details)}">${icon(entity.state)}<span class="tile-copy"><span class="name">${escape(name)}</span><span class="status">${escape(shortStatus)}${!a.control_devices?' · '+t.observe:''}</span></span><span class="tile-temp">${formatTemp(a.current_temperature,this._language)}°<small>→ ${formatTemp(a.temperature,this._language)}°</small></span></button>`;
+        this.shadowRoot.innerHTML=`<style>${style}</style><button class="compact tile" data-action="info" aria-label="${escape(name)} · ${t.details}" title="${escape(details)}">${icon(entity.state)}<span class="tile-copy"><span class="name">${escape(name)}</span><span class="status">${escape(shortStatus)}${!a.control_devices?' · '+t.observe:''}</span>${windowSummary(a,this._language)?`<span class="status">${escape(windowSummary(a,this._language))}</span>`:""}</span><span class="tile-temp">${formatTemp(a.current_temperature,this._language)}°<small>→ ${formatTemp(a.temperature,this._language)}°</small></span></button>`;
         return;
       }
       this.shadowRoot.innerHTML=`<style>${style}</style><article class="compact"><div class="head"><span class="name">${escape(name)}</span><button class="icon-button" data-action="info" aria-label="${t.details}">${icon('info')}</button></div><div class="readings"><div class="current">${formatTemp(a.current_temperature,this._language)}<small> ${escape(unit)}</small></div><div class="target"><button class="icon-button" data-action="minus" aria-label="${t.target} −" ${busy} ${Number(a.temperature)<=Number(a.min_temp??5)?'disabled':''}>${icon('minus')}</button><strong data-target>${formatTemp(this._draft??a.temperature,this._language)}°</strong><button class="icon-button" data-action="plus" aria-label="${t.target} +" ${busy} ${Number(a.temperature)>=Number(a.max_temp??30)?'disabled':''}>${icon('plus')}</button></div></div><div class="modes">${['heat','cool','off'].map(mode=>`<button class="mode" data-action="mode" data-mode="${mode}" aria-pressed="${entity.state===mode}" ${busy} ${mode==='cool'&&coolBlocked?'disabled':''} title="${escape(mode==='cool'&&!canCool?(pl?'Przypisz klimatyzator w ustawieniach pokoju':'Assign AC in room settings'):'')}">${icon(mode)}${t[mode]}</button>`).join('')}</div><p class="status">${escape(status)}</p>${shortDetails?`<div class="note" title="${escape(details)}">${escape(shortDetails)}</div>`:''}<div class="bottom"><span>${a.control_devices?t.live:t.observe}</span><button data-action="control" role="switch" aria-checked="${Boolean(a.control_devices)}" aria-label="${a.control_devices?t.disable:t.enable}" ${busy} ${!a.control_switch||unavailable(this._hass.states[a.control_switch])?'disabled':''}>${a.control_devices?t.disable:t.enable}</button></div>${this._error?`<div class="error" role="alert">${escape(this._error)}</div>`:''}</article>`;
@@ -262,7 +277,8 @@
       const progress = finite(target) ? Math.max(0, Math.min(100, (Number(target)-min)/(max-min)*100)) : 0;
       const status = statusTexts[this._language][a.controller_status] || a.controller_status;
       const boostMinutes = a.boost_duration_minutes || 20;
-      const demands = [a.desired_radiator_heat ? `${(a.radiators || []).length} ${t.radiators.toLowerCase()}` : "", a.desired_ac_mode !== "off" ? `${t.ac} · ${a.desired_ac_mode === "cool" ? t.cool : t.heat}` : ""].filter(Boolean).join(" + ") || t.off;
+      const radiatorCount = (a.radiators || []).filter(id => !a.window_paused_radiators?.includes(id)).length;
+      const demands = [a.desired_radiator_heat ? `${radiatorCount} ${t.radiators.toLowerCase()}` : "", a.desired_ac_mode !== "off" ? `${t.ac} · ${a.desired_ac_mode === "cool" ? t.cool : t.heat}` : ""].filter(Boolean).join(" + ") || t.off;
       const errors = Object.entries(a.device_errors || {});
       this.shadowRoot.innerHTML = `<style>${sharedStyles}
         .condition-note{margin-top:14px;padding:10px 12px;border-radius:10px;background:var(--rc-soft);font-size:10px;line-height:1.8;color:var(--rc-muted)}.condition-note a{text-decoration:underline}.profile-kind{display:flex;align-items:center;gap:5px;font-size:10px;color:var(--rc-muted);margin:12px 0 7px}.profile-kind svg{width:14px;height:14px}.return-mode{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;margin-top:12px;color:var(--rc-muted)}.return-mode select{background:var(--rc-bg);color:inherit;border:1px solid var(--rc-line);border-radius:8px;padding:8px;min-height:40px}.profiles{margin-top:18px}.profile-heading{display:flex;align-items:center;justify-content:space-between;font-size:9px;letter-spacing:1px;color:var(--rc-muted);margin-bottom:9px}.profile-heading strong{font-size:10px;letter-spacing:0;color:var(--rc-accent);font-weight:550}.profile-fields{display:grid;grid-template-columns:repeat(3,1fr);gap:7px}.profile-field{padding:10px;border:1px solid var(--rc-line);border-radius:10px;min-width:0}.profile-field.active{border-color:color-mix(in srgb,var(--rc-accent) 40%,var(--rc-line));background:var(--rc-tint)}.profile-field>span{font-size:10px;color:var(--rc-muted);display:block;margin-bottom:7px}.profile-field>div{display:flex;align-items:center;gap:2px}.profile-field input{min-width:0;width:100%;color:inherit;background:transparent;border:0;border-bottom:1px solid var(--rc-line);padding:2px 0;font-size:16px}.profile-field small{font-size:9px;color:var(--rc-muted)}.pid-demand{display:flex;align-items:center;gap:8px;margin-top:14px;font-size:10px;color:var(--rc-muted)}.pid-demand strong{color:var(--rc-accent);font-size:11px}.pid-demand meter{flex:1;min-width:35px;height:6px;accent-color:var(--rc-accent)}
@@ -286,7 +302,7 @@
         ${boost?`<div class="countdown"><span>${icon("clock")}${t.remaining} · ${boostMinutes} ${t.minute} max</span><strong data-countdown></strong></div>`:""}
         ${conditionSummary(a,this._language)?`<div class="condition-note">${escape(conditionSummary(a,this._language))}<br><a href="/config/integrations/integration/room_comfort">${t.settings} ↗</a></div>`:""}
         <div class="messages" aria-live="polite">${this._error?`<div class="error" role="alert">${icon("alert")}<span>${escape(this._error)}</span></div>`:""}${sensorBad?`<div class="error">${icon("alert")}<span>${t.sensorFault}</span></div>`:""}${acBad?`<div class="error">${icon("alert")}<span>${t.unavailableAC}</span></div>`:""}${errors.length?`<div class="error">${icon("alert")}<span>${errors.map(([id,msg])=>`${escape(this._hass.states[id]?.attributes.friendly_name||id)}: ${escape(msg)}`).join("<br>")}</span></div>`:""}${!a.control_devices?`<div class="observe">${icon("info")}<div><strong>${t.observe}</strong><p>${t.observeHint}</p><span class="demand">${t.demand}: ${escape(demands)}</span></div></div>`:""}</div>
-        ${this._config.show_devices!==false?`<details class="devices" ${this._details?"open":""}><summary>${t.devices}${icon("arrow")}</summary>${(a.radiators||[]).map(id=>this._device(id,"radiator",t,a.radiator_last_seen_entities?.[id])).join("")}${a.air_conditioner?this._device(a.air_conditioner,"ac",t):""}${(a.windows||[]).map(id=>this._device(id,"window",t)).join("")}${(a.presence_sensors||[]).map(id=>this._device(id,"presence",t)).join("")}</details>`:""}
+        ${this._config.show_devices!==false?`<details class="devices" ${this._details?"open":""}><summary>${t.devices}${icon("arrow")}</summary>${(a.radiators||[]).map(id=>this._device(id,"radiator",t,a.radiator_last_seen_entities?.[id],a.window_paused_radiators?.includes(id))).join("")}${a.air_conditioner?this._device(a.air_conditioner,"ac",t):""}${[...new Set([...(a.windows||[]), ...(a.radiator_window_contacts||[])])].map(id=>this._device(id,"window",t)).join("")}${(a.presence_sensors||[]).map(id=>this._device(id,"presence",t)).join("")}</details>`:""}
         ${this._config.show_sensor!==false?`<div class="sensor-row"><button data-action="info" data-entity="${escape(a.room_sensor)}" title="${escape(t.history)}">${icon("sensor")}<span>${escape(this._hass.states[a.room_sensor]?.attributes.friendly_name||t.sensor)}</span></button><strong>${formatTemp(current,this._language)} ${escape(unit)}</strong></div>`:""}
         <div class="footer"><span class="control-label">${icon(a.control_devices?"check":"info")}${a.control_devices?t.live:t.observe}</span><button class="control" role="switch" aria-checked="${Boolean(a.control_devices)}" aria-label="${a.control_devices?t.disable:t.enable}" data-action="control" title="${escape(a.control_switch?t.enableHint:t.controlUnavailable)}" ${busy} ${!a.control_switch||unavailable(this._hass.states[a.control_switch])?"disabled":""}><span>${a.control_devices?t.disable:t.enable}</span><i class="toggle"></i></button></div>
         ${this._busy?`<p class="busy" role="status">${t.pending}</p>`:""}

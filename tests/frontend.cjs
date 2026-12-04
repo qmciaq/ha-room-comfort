@@ -131,6 +131,19 @@ test('radiator details update when only the last-contact sensor changes',async()
     demo.refresh();
   });
   assert.match(await contact.textContent(),/Last contact · Dec 1, 2026/);
+test('selective window pauses label the chosen radiator and the return delay',async()=>{
+  await page.evaluate(()=>{
+    demo.replace('climate.salon',null,{window_paused_radiators:['climate.salon_radiator_1']});
+    demo.refresh();
+  });
+  assert.match(await salon().locator('.condition-note').textContent(),/Window pause · selected radiators/);
+  await salon().locator('summary').click();
+  assert.match(await salon().getByRole('button',{name:/Radiator · balcony/}).textContent(),/Window pause/);
+  await page.evaluate(()=>{
+    demo.replace('climate.salon',null,{window_resuming:true});
+    demo.refresh();
+  });
+  assert.match(await salon().locator('.condition-note').textContent(),/Windows closed · waiting to resume/);
 });
 test('filters and search select the correct rooms',async()=>{
   await page.getByRole('button',{name:'Cooling',exact:true}).click();

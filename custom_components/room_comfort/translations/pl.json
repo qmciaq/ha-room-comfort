@@ -35,6 +35,10 @@
           "outdoor_hysteresis": "Histereza limitów zewnętrznych (°C)",
           "outdoor_timeout_minutes": "Ważność odczytu zewnętrznego (min)",
           "window_open_seconds": "Opóźnienie otwarcia przed pauzą (sekundy)",
+          "window_close_seconds": "Czas stabilnego zamknięcia przed wznowieniem (sekundy)",
+          "window_pause_cooling": "Kontaktrony całego pokoju wstrzymują też chłodzenie",
+          "radiator_window_contacts": "Kontaktrony wybranych grzejników (on = otwarte)",
+          "window_radiators": "Grzejniki wstrzymywane przez kontaktrony wybranych grzejników",
           "presence_sensors": "Czujniki obecności/ruchu w pokoju (on = obecność)",
           "pause_heat_when_empty": "Pauzuj grzanie w pustym pokoju",
           "pause_cool_when_empty": "Pauzuj chłodzenie w pustym pokoju",
@@ -44,6 +48,8 @@
       }
     },
     "error": {
+      "window_radiators_required": "Wybierz zarówno kontaktrony, jak i przypisane do nich grzejniki.",
+      "window_radiators_not_assigned": "Wybierz tylko grzejniki przypisane do tego pokoju.",
       "room_required": "Podaj nazwę pokoju i wybierz co najmniej jeden grzejnik.",
       "duplicate_device": "Każde urządzenie wybierz tylko raz. Klimatyzator nie może być grzejnikiem.",
       "nested_room": "Wybierz urządzenia fizyczne zamiast innego termostatu Room Comfort.",
@@ -90,6 +96,10 @@
           "outdoor_hysteresis": "Histereza limitów zewnętrznych (°C)",
           "outdoor_timeout_minutes": "Ważność odczytu zewnętrznego (min)",
           "window_open_seconds": "Opóźnienie otwarcia przed pauzą (sekundy)",
+          "window_close_seconds": "Czas stabilnego zamknięcia przed wznowieniem (sekundy)",
+          "window_pause_cooling": "Kontaktrony całego pokoju wstrzymują też chłodzenie",
+          "radiator_window_contacts": "Kontaktrony wybranych grzejników (on = otwarte)",
+          "window_radiators": "Grzejniki wstrzymywane przez kontaktrony wybranych grzejników",
           "presence_sensors": "Czujniki obecności/ruchu w pokoju (on = obecność)",
           "pause_heat_when_empty": "Pauzuj grzanie w pustym pokoju",
           "pause_cool_when_empty": "Pauzuj chłodzenie w pustym pokoju",
@@ -115,6 +125,8 @@
       }
     },
     "error": {
+      "window_radiators_required": "Wybierz zarówno kontaktrony, jak i przypisane do nich grzejniki.",
+      "window_radiators_not_assigned": "Wybierz tylko grzejniki przypisane do tego pokoju.",
       "room_required": "Podaj nazwę pokoju i wybierz co najmniej jeden grzejnik.",
       "duplicate_device": "Każde urządzenie wybierz tylko raz. Klimatyzator nie może być grzejnikiem.",
       "nested_room": "Wybierz urządzenia fizyczne zamiast innego termostatu Room Comfort.",

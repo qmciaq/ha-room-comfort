@@ -457,9 +457,40 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.room.status, "window_open")
         self.assertTrue(all(self.states[e].state == "off" for e in self.room.devices))
         self.states["binary_sensor.window"].state = "off"
-        self.clock += 31
+        await self.room.async_evaluate()
+        self.assertEqual(self.states["climate.r1"].state, "off")
+        self.clock += 30
         await self.room.async_evaluate()
         self.assertEqual(self.states["climate.r1"].state, "heat")
+
+    async def test_window_scope_stops_only_selected_radiator_and_respects_pid(self):
+        contact = "binary_sensor.local_window"
+        self.room.config.update(control_method="pid", radiator_window_contacts=[contact],
+                                window_radiators=["climate.r1"], window_open_seconds=0)
+        self.states[contact] = state("off")
+        await self.heat()
+        self.states[contact].state = "on"
+        await self.room.async_evaluate()
+        self.assertEqual(self.room.window_paused_radiators, {"climate.r1"})
+        self.assertEqual(self.states["climate.r1"].state, "off")
+        self.assertEqual(self.states["climate.r2"].state, "heat")
+        self.states[contact].state = "off"
+        await self.room.async_evaluate()
+        self.clock += 30
+        await self.room.async_evaluate()
+        self.assertEqual(self.states["climate.r1"].state, "heat")
+
+    async def test_whole_room_pauses_ac_only_when_cooling_pause_enabled(self):
+        contact = "binary_sensor.window"
+        self.room.config.update(windows=[contact], window_open_seconds=0, window_pause_cooling=False)
+        self.states[contact] = state("on")
+        self.states["sensor.room"].state = "28"
+        await self.room.async_change(enabled=True, mode="cool")
+        self.assertEqual(self.states["climate.ac"].state, "cool")
+        self.room.config["window_pause_cooling"] = True
+        await self.room.async_evaluate()
+        self.assertEqual(self.states["climate.ac"].state, "off")
+        self.assertEqual(self.room.status, "window_open")
 
     async def test_empty_room_stops_ac_and_presence_resumes_subject_to_cooldown(self):
         self.room.config.update(presence_sensors=["binary_sensor.presence"], cool_absence_minutes=1)

@@ -111,6 +111,12 @@ class RoomThermostat(RoomEntity, ClimateEntity):
             "air_conditioner": c.ac or None,
             "windows": c.config["windows"],
             "window_open_seconds": c.config["window_open_seconds"],
+            "window_close_seconds": c.config["window_close_seconds"],
+            "window_pause_cooling": c.config["window_pause_cooling"],
+            "radiator_window_contacts": c.config["radiator_window_contacts"],
+            "window_paused_radiators": sorted(c.window_paused_radiators),
+            "window_resuming": bool(c.conditions.resuming_windows)
+            and c.conditions.resuming_windows == c.conditions.blocked_windows,
             "window_pending": c.conditions.window_pending,
             "presence_sensors": c.config["presence_sensors"],
             "room_occupied": c.conditions.occupied,
