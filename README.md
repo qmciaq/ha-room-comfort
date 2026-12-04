@@ -120,6 +120,12 @@ room thermostat entities and services as the sidebar.
 | `custom:room-comfort-status-card` | A small status row with current → target temperature; tap for HA details |
 | `custom:room-comfort-overview` | All configured rooms, search, filters and shared household controls |
 
+The full card shows **Last contact** in its device details when an enabled
+Zigbee2MQTT **Last seen** timestamp sensor belongs to the same radiator device.
+Set Zigbee2MQTT `advanced.last_seen` to `ISO_8601` and enable the diagnostic
+sensor for each radiator in Home Assistant. Missing timestamps display as **Unknown**.
+The timestamp is used for display.
+
 ![Compact controls and status tiles — simulated rooms](docs/images/widgets.png)
 
 Two compact widgets next to each other:

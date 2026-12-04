@@ -32,7 +32,7 @@
       room: "Room", current: "Room temperature", target: "Target temperature", setTo: "SET TO", heat: "Heat", cool: "Cool", off: "Off",
       source: "HEATING SOURCE", radiators: "Radiators", radiator: "Radiator", ac: "Air conditioner", boost: "Heat boost", cancel: "Cancel boost",
       boostHint: "AC helps the radiators warm the room, then switches off.", boostEnds: "Until target or", minute: "min", remaining: "remaining",
-      devices: "Devices & room sensor", sensor: "Room sensor", history: "View temperature history", details: "Room details", live: "Live control",
+      lastSeen: "Last contact", lastSeenUnknown: "Unknown", devices: "Devices & room sensor", sensor: "Room sensor", history: "View temperature history", details: "Room details", live: "Live control",
       observe: "Observe only", observeHint: "Decisions are shown below. Devices stay under their existing controls.", enable: "Enable control", disable: "Disable control",
       demand: "Controller demand", waiting: "Waiting for Home Assistant…", pending: "Sending command…", missing: "This room thermostat is not available.",
       noEntity: "Choose a Room Comfort thermostat in the card editor.", offline: "Unavailable", online: "Online", active: "Active", standby: "Standby", targetShort: "Target",
@@ -47,7 +47,7 @@
       room: "Pokój", current: "Temperatura w pokoju", target: "Temperatura docelowa", setTo: "USTAWIONO", heat: "Grzanie", cool: "Chłodzenie", off: "Wyłącz",
       source: "ŹRÓDŁO OGRZEWANIA", radiators: "Grzejniki", radiator: "Grzejnik", ac: "Klimatyzator", boost: "Dogrzewanie", cancel: "Zakończ dogrzewanie",
       boostHint: "Klimatyzator pomaga grzejnikom ogrzać pokój, a potem się wyłącza.", boostEnds: "Do osiągnięcia celu lub", minute: "min", remaining: "pozostało",
-      devices: "Urządzenia i czujnik pokoju", sensor: "Czujnik pokoju", history: "Pokaż historię temperatury", details: "Szczegóły pokoju", live: "Sterowanie aktywne",
+      lastSeen: "Ostatni kontakt", lastSeenUnknown: "Brak danych", devices: "Urządzenia i czujnik pokoju", sensor: "Czujnik pokoju", history: "Pokaż historię temperatury", details: "Szczegóły pokoju", live: "Sterowanie aktywne",
       observe: "Tylko podgląd", observeHint: "Poniżej widać decyzje regulatora. Urządzenia zachowują dotychczasowe sterowanie.", enable: "Włącz sterowanie", disable: "Wyłącz sterowanie",
       demand: "Zapotrzebowanie regulatora", waiting: "Oczekiwanie na Home Assistant…", pending: "Wysyłanie polecenia…", missing: "Termostat tego pokoju jest niedostępny.",
       noEntity: "Wybierz termostat Room Comfort w edytorze karty.", offline: "Niedostępne", online: "Dostępne", active: "Aktywne", standby: "Gotowe", targetShort: "Cel",
@@ -131,7 +131,7 @@
       const state = hass.states[this._config.entity];
       if (this._draft !== null && Number(state?.attributes.temperature) === this._draft) this._draft = null;
       const a = state?.attributes || {};
-      const relevant = [this._config.entity, a.room_sensor, a.control_switch, a.air_conditioner, ...(a.radiators || []), ...(a.windows || []), ...(a.presence_sensors || [])].filter(Boolean);
+      const relevant = [this._config.entity, a.room_sensor, a.control_switch, a.air_conditioner, ...(a.radiators || []), ...Object.values(a.radiator_last_seen_entities || {}), ...(a.windows || []), ...(a.presence_sensors || [])].filter(Boolean);
       if (!old || relevant.some(id => old.states[id] !== hass.states[id]) || old.language !== hass.language) {
         if (!this._dragging && !this.shadowRoot.activeElement?.dataset.profileEntity && !this.shadowRoot.activeElement?.dataset.returnMode) this._render();
       }
@@ -188,15 +188,19 @@
       const output = this.shadowRoot.querySelector("[data-countdown]");
       if (output) output.textContent = `${Math.floor(remaining/60)}:${String(remaining%60).padStart(2,"0")}`;
     }
-    _device(id, kind, t) {
+    _device(id, kind, t, lastSeenId) {
       const e = this._hass.states[id];
       const a = e?.attributes || {};
       const bad = unavailable(e);
       const active = !bad && !["off", "idle"].includes(e.state);
       const stateName = bad ? t.offline : kind === "window" ? (e.state === "on" ? (this._language === "pl" ? "Otwarte" : "Open") : (this._language === "pl" ? "Zamknięte" : "Closed")) : kind === "presence" ? (e.state === "on" ? (this._language === "pl" ? "Obecność" : "Occupied") : (this._language === "pl" ? "Brak obecności" : "Clear")) : statusTexts[this._language][e.state] || ({heat:t.heat,cool:t.cool,auto:"Auto",off:t.off,on:t.active}[e.state] || e.state);
+      const timestamp = Date.parse(this._hass.states[lastSeenId]?.state);
+      const lastContact = Number.isFinite(timestamp)
+        ? new Intl.DateTimeFormat(this._language, {dateStyle:"medium", timeStyle:"short"}).format(timestamp)
+        : t.lastSeenUnknown;
       return `<button class="device" data-action="info" data-entity="${escape(id)}" title="${escape(id)}">
         <span class="device-icon ${bad ? "bad" : active ? "running" : ""}">${icon(kind === "radiator" ? "radiator" : kind === "ac" ? "ac" : "sensor")}</span>
-        <span class="device-copy"><span>${escape(a.friendly_name || id)}</span><small>${escape(kind === "radiator" ? t.radiator : kind === "ac" ? t.ac : kind === "presence" ? (this._language === "pl" ? "Obecność" : "Presence") : t.window)}</small></span>
+        <span class="device-copy"><span>${escape(a.friendly_name || id)}</span><small>${escape(kind === "radiator" ? t.radiator : kind === "ac" ? t.ac : kind === "presence" ? (this._language === "pl" ? "Obecność" : "Presence") : t.window)}</small>${lastSeenId ? `<small data-last-seen>${t.lastSeen} · ${escape(lastContact)}</small>` : ""}</span>
         <span class="device-state ${bad ? "bad" : ""}"><i class="dot ${active ? "running" : ""}"></i>${escape(stateName)}</span>
       </button>`;
     }
@@ -270,7 +274,7 @@
         ${boost?`<div class="countdown"><span>${icon("clock")}${t.remaining} · ${boostMinutes} ${t.minute} max</span><strong data-countdown></strong></div>`:""}
         ${conditionSummary(a,this._language)?`<div class="condition-note">${escape(conditionSummary(a,this._language))}<br><a href="/config/integrations/integration/room_comfort">${t.settings} ↗</a></div>`:""}
         <div class="messages" aria-live="polite">${this._error?`<div class="error" role="alert">${icon("alert")}<span>${escape(this._error)}</span></div>`:""}${sensorBad?`<div class="error">${icon("alert")}<span>${t.sensorFault}</span></div>`:""}${acBad?`<div class="error">${icon("alert")}<span>${t.unavailableAC}</span></div>`:""}${errors.length?`<div class="error">${icon("alert")}<span>${errors.map(([id,msg])=>`${escape(this._hass.states[id]?.attributes.friendly_name||id)}: ${escape(msg)}`).join("<br>")}</span></div>`:""}${!a.control_devices?`<div class="observe">${icon("info")}<div><strong>${t.observe}</strong><p>${t.observeHint}</p><span class="demand">${t.demand}: ${escape(demands)}</span></div></div>`:""}</div>
-        ${this._config.show_devices!==false?`<details class="devices" ${this._details?"open":""}><summary>${t.devices}${icon("arrow")}</summary>${(a.radiators||[]).map(id=>this._device(id,"radiator",t)).join("")}${a.air_conditioner?this._device(a.air_conditioner,"ac",t):""}${(a.windows||[]).map(id=>this._device(id,"window",t)).join("")}${(a.presence_sensors||[]).map(id=>this._device(id,"presence",t)).join("")}</details>`:""}
+        ${this._config.show_devices!==false?`<details class="devices" ${this._details?"open":""}><summary>${t.devices}${icon("arrow")}</summary>${(a.radiators||[]).map(id=>this._device(id,"radiator",t,a.radiator_last_seen_entities?.[id])).join("")}${a.air_conditioner?this._device(a.air_conditioner,"ac",t):""}${(a.windows||[]).map(id=>this._device(id,"window",t)).join("")}${(a.presence_sensors||[]).map(id=>this._device(id,"presence",t)).join("")}</details>`:""}
         ${this._config.show_sensor!==false?`<div class="sensor-row"><button data-action="info" data-entity="${escape(a.room_sensor)}" title="${escape(t.history)}">${icon("sensor")}<span>${escape(this._hass.states[a.room_sensor]?.attributes.friendly_name||t.sensor)}</span></button><strong>${formatTemp(current,this._language)} ${escape(unit)}</strong></div>`:""}
         <div class="footer"><span class="control-label">${icon(a.control_devices?"check":"info")}${a.control_devices?t.live:t.observe}</span><button class="control" role="switch" aria-checked="${Boolean(a.control_devices)}" aria-label="${a.control_devices?t.disable:t.enable}" data-action="control" title="${escape(a.control_switch?t.enableHint:t.controlUnavailable)}" ${busy} ${!a.control_switch||unavailable(this._hass.states[a.control_switch])?"disabled":""}><span>${a.control_devices?t.disable:t.enable}</span><i class="toggle"></i></button></div>
         ${this._busy?`<p class="busy" role="status">${t.pending}</p>`:""}

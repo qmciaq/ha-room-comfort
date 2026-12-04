@@ -18,6 +18,7 @@ async def main():
     from homeassistant.auth import auth_manager_from_config
     from homeassistant.bootstrap import async_load_base_functionality
     from homeassistant.config_entries import ConfigEntries
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
     from homeassistant.setup import async_setup_component
     from aiohttp import ClientSession
 
@@ -64,6 +65,31 @@ async def main():
             assert room.attributes["cancel_boost_button"]
             assert room.attributes["current_temperature"] == 19.8
             assert room.attributes["control_devices"] is False
+            assert room.attributes["radiator_last_seen_entities"] == {}
+            mqtt_device = dr.async_get(hass).async_get_or_create(
+                config_entry_id=result["result"].entry_id,
+                identifiers={("mqtt", "test_radiator")},
+            )
+            registry = er.async_get(hass)
+            simulated_radiator = hass.states.get("climate.test_radiator_1")
+            hass.states.async_remove(simulated_radiator.entity_id)
+            registered_radiator = registry.async_get_or_create(
+                "climate", "mqtt", "test_radiator_climate_zigbee2mqtt",
+                suggested_object_id="test_radiator_1", device_id=mqtt_device.id,
+            )
+            assert registered_radiator.entity_id == simulated_radiator.entity_id
+            hass.states.async_set(simulated_radiator.entity_id, simulated_radiator.state, simulated_radiator.attributes)
+            renamed_contact = registry.async_get_or_create(
+                "sensor", "mqtt", "test_radiator_last_seen_zigbee2mqtt",
+                suggested_object_id="renamed_contact", device_id=mqtt_device.id,
+                original_device_class="timestamp",
+            )
+            await result["result"].runtime_data.async_evaluate()
+            mapped = hass.states.get(room.entity_id).attributes["radiator_last_seen_entities"]
+            assert mapped == {"climate.test_radiator_1": renamed_contact.entity_id}, mapped
+            registry.async_update_entity(renamed_contact.entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+            await result["result"].runtime_data.async_evaluate()
+            assert hass.states.get(room.entity_id).attributes["radiator_last_seen_entities"] == {}
             assert "room-comfort" in hass.data["frontend_panels"]
             await hass.services.async_call("climate", "set_temperature", {
                 "entity_id": room.entity_id, "temperature": 22,
