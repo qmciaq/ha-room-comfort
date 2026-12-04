@@ -205,6 +205,16 @@ After recovery, the regular rules determine whether heating or cooling starts;
 the AC still respects its minimum off time. An interrupted room-wide heat boost
 ends. Observe-only rooms show the pause without sending commands.
 
+Enable **Bypass contacts that stay open too long and notify** as a fallback for
+faulty contacts. It is off by default. When on, an individual contact that has
+reported continuously open for **6 hours** (adjustable from 1 to 48 hours) stops
+enforcing its pause. Other contacts still enforce their own pauses. Room Comfort
+shows the bypass and creates a Home Assistant notification naming the sensor.
+A confirmed close for the configured close delay rearms the contact and clears
+the notification. An unknown or unavailable state cannot start a bypass.
+An unavailable or unknown contact still pauses its outputs. The timer starts
+when Room Comfort observes the open state with this option enabled.
+
 Select one or more binary **Room presence/motion sensors**. Any `on` means occupied;
 every selected sensor must be `off` before absence timers run. Configure separately:
 

@@ -16,6 +16,8 @@ DEFAULTS = {
     "window_open_seconds": 10,
     "window_close_seconds": 30,
     "window_pause_cooling": True,
+    "window_auto_bypass": False,
+    "window_auto_bypass_hours": 6,
     "radiator_window_contacts": [],
     "window_radiators": [],
     "presence_sensors": [],

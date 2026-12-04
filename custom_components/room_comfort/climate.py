@@ -113,6 +113,9 @@ class RoomThermostat(RoomEntity, ClimateEntity):
             "window_open_seconds": c.config["window_open_seconds"],
             "window_close_seconds": c.config["window_close_seconds"],
             "window_pause_cooling": c.config["window_pause_cooling"],
+            "window_auto_bypass": c.config["window_auto_bypass"],
+            "window_auto_bypass_hours": c.config["window_auto_bypass_hours"],
+            "window_bypassed_contacts": sorted(c.conditions.bypassed_windows),
             "radiator_window_contacts": c.config["radiator_window_contacts"],
             "window_paused_radiators": sorted(c.window_paused_radiators),
             "window_resuming": bool(c.conditions.resuming_windows)

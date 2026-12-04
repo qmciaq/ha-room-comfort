@@ -7,6 +7,7 @@ import logging
 from math import isfinite
 import time
 
+from homeassistant.components import persistent_notification
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfTemperature
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
@@ -125,6 +126,14 @@ class RoomController:
             if saved_mode in ("heat", "cool"):
                 self.coming_home_mode = saved_mode if self.ac else "heat"
             self._shutdown_pending = bool(saved.get("shutdown_pending", False))
+            self.conditions.bypassed_windows.update(saved.get("bypassed_windows", []))
+            if self.config["window_auto_bypass"]:
+                self.conditions.open_since.update(saved.get("window_open_since", {}))
+                # Core notifications are in memory. Publish active bypasses once per room load.
+                for entity_id in self.conditions.bypassed_windows.intersection(
+                    [*self.config["windows"], *self.config["radiator_window_contacts"]]
+                ):
+                    self._notify_window_bypass(entity_id)
         # A boost is deliberately never resumed after a restart.
         if self.ac:
             state = self._state(self.ac)
@@ -133,10 +142,37 @@ class RoomController:
     def _stored_settings(self):
         return {"mode": self.mode, "target": self.targets["home"], "targets": dict(self.targets), "enabled": self.enabled,
                 "shutdown_pending": self._shutdown_pending, "cool_targets": dict(self.cool_targets),
-                "coming_home_mode": self.coming_home_mode}
+                "coming_home_mode": self.coming_home_mode,
+                "bypassed_windows": sorted(self.conditions.bypassed_windows),
+                "window_open_since": dict(self.conditions.open_since) if self.config["window_auto_bypass"] else {}}
 
     def _save(self):
         self._store.async_delay_save(self._stored_settings, 1)
+
+    def _window_notification_id(self, entity_id):
+        return f"{DOMAIN}_window_{self.entry.entry_id}_{entity_id.replace('.', '_')}"
+
+    @callback
+    def _notify_window_bypass(self, entity_id):
+        hours = self.config["window_auto_bypass_hours"]
+        name = self.config["name"]
+        if self.hass.config.language.startswith("pl"):
+            title = f"Room Comfort · {name}: pominięto kontaktron"
+            message = (
+                f"`{entity_id}` zgłaszał ciągłe otwarcie przez {hours:g} godz. "
+                "Pauza z tego czujnika jest wyłączona. Sprawdź mocowanie kontaktronu i magnes. "
+                "Ochrona wróci po potwierdzonym zamknięciu."
+            )
+        else:
+            title = f"Room Comfort · {name}: contact bypassed"
+            message = (
+                f"`{entity_id}` reported continuously open for {hours:g} hours. "
+                "This contact no longer pauses climate control. Check its mounting and magnet. "
+                "Window protection will rearm after a confirmed close."
+            )
+        persistent_notification.async_create(
+            self.hass, message, title=title, notification_id=self._window_notification_id(entity_id)
+        )
 
     @property
     def temperature(self):
@@ -324,15 +360,26 @@ class RoomController:
         room_windows = self.config["windows"]
         radiator_contacts = self.config["radiator_window_contacts"]
         pause_room = self.mode != "cool" or self.config["window_pause_cooling"]
+        bypass_after = self.config["window_auto_bypass_hours"] * 3600 if self.config["window_auto_bypass"] else None
+        previously_bypassed = set(self.conditions.bypassed_windows)
+        previous_open_since = dict(self.conditions.open_since) if bypass_after is not None else None
         self.condition_status = self.conditions.evaluate(
             windows=values([*room_windows, *radiator_contacts]),
             room_windows=room_windows if pause_room else (),
             presence=values(self.config["presence_sensors"]), now=self.now(), mode=self.mode,
             window_delay=self.config["window_open_seconds"], window_close_delay=self.config["window_close_seconds"],
+            window_bypass_after=bypass_after,
             pause_heat=self.config["pause_heat_when_empty"] and self.profile != "prewarming",
             pause_cool=self.config["pause_cool_when_empty"] and self.profile != "prewarming",
             heat_minutes=self.config["heat_absence_minutes"], cool_minutes=self.config["cool_absence_minutes"],
         )
+        bypassed = self.conditions.bypassed_windows
+        for entity_id in bypassed - previously_bypassed:
+            self._notify_window_bypass(entity_id)
+        for entity_id in previously_bypassed - bypassed:
+            persistent_notification.async_dismiss(self.hass, self._window_notification_id(entity_id))
+        if previously_bypassed != bypassed or (bypass_after is not None and previous_open_since != self.conditions.open_since):
+            self._save()
         if self._condition_cancel:
             self._condition_cancel()
             self._condition_cancel = None

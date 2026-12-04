@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 from types import ModuleType, SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,6 +49,9 @@ class TemperatureConverter:
 
 
 stub("homeassistant")
+stub("homeassistant.components", persistent_notification=SimpleNamespace(
+    async_create=lambda *args, **kwargs: None, async_dismiss=lambda *args: None,
+))
 stub("homeassistant.const", STATE_UNAVAILABLE="unavailable", STATE_UNKNOWN="unknown",
      Platform=SimpleNamespace(CLIMATE="climate", BUTTON="button", SWITCH="switch", NUMBER="number", SELECT="select"),
      UnitOfTemperature=SimpleNamespace(CELSIUS="°C", FAHRENHEIT="°F"))
@@ -104,7 +108,7 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         }
         self.services = FakeServices(self.states)
         self.hass = SimpleNamespace(states=SimpleNamespace(get=self.states.get), services=self.services,
-                                    config=SimpleNamespace(units=SimpleNamespace(temperature_unit="°C")))
+                                    config=SimpleNamespace(units=SimpleNamespace(temperature_unit="°C"), language="pl"))
         self.entry = SimpleNamespace(entry_id="room1", options={}, data={
             "control_method": "hysteresis",
             "name": "Salon", "temperature_sensor": "sensor.room",
@@ -491,6 +495,40 @@ class ControllerTests(unittest.IsolatedAsyncioTestCase):
         await self.room.async_evaluate()
         self.assertEqual(self.states["climate.ac"].state, "off")
         self.assertEqual(self.room.status, "window_open")
+
+    async def test_stuck_contact_releases_heat_notifies_once_and_survives_reload(self):
+        contact = "binary_sensor.office_window"
+        self.entry.data.update(windows=[contact], window_open_seconds=0,
+                               window_auto_bypass=True, window_auto_bypass_hours=1)
+        self.room.config.update(self.entry.data)
+        self.states[contact] = state("on")
+        notifications = controller_module.persistent_notification
+        with patch.object(notifications, "async_create") as create, patch.object(notifications, "async_dismiss") as dismiss:
+            await self.heat()
+            self.assertEqual(self.states["climate.r1"].state, "off")
+            self.clock += 3600
+            self.states["sensor.room"].last_reported = datetime.fromtimestamp(self.clock, timezone.utc)
+            await self.room.async_evaluate()
+            self.assertEqual(self.states["climate.r1"].state, "heat")
+            self.assertEqual(self.room.conditions.bypassed_windows, {contact})
+            self.assertIn(contact, create.call_args.args[1])
+            notice_id = create.call_args.kwargs["notification_id"]
+            await self.room.async_evaluate()
+            create.assert_called_once()
+
+            restored = RoomController(self.hass, self.entry)
+            restored._store.saved = self.room._store.saved
+            restored.now = lambda: self.clock
+            await restored.async_load()
+            self.assertEqual(restored.conditions.bypassed_windows, {contact})
+            self.assertEqual(create.call_args.kwargs["notification_id"], notice_id)
+            self.states[contact].state = "off"
+            await restored.async_evaluate()
+            dismiss.assert_not_called()
+            self.clock += 30
+            await restored.async_evaluate()
+            self.assertEqual(restored.conditions.bypassed_windows, set())
+            dismiss.assert_called_once_with(self.hass, notice_id)
 
     async def test_empty_room_stops_ac_and_presence_resumes_subject_to_cooldown(self):
         self.room.config.update(presence_sensors=["binary_sensor.presence"], cool_absence_minutes=1)

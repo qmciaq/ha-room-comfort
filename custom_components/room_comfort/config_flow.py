@@ -72,6 +72,8 @@ def room_schema(values):
     fields[vol.Required("window_open_seconds", default=values["window_open_seconds"])] = vol.All(vol.Coerce(float), vol.Range(min=0, max=600))
     fields[vol.Required("window_close_seconds", default=values["window_close_seconds"])] = vol.All(vol.Coerce(float), vol.Range(min=0, max=600))
     fields[vol.Required("window_pause_cooling", default=values["window_pause_cooling"])] = selector.BooleanSelector()
+    fields[vol.Required("window_auto_bypass", default=values["window_auto_bypass"])] = selector.BooleanSelector()
+    fields[vol.Required("window_auto_bypass_hours", default=values["window_auto_bypass_hours"])] = vol.All(vol.Coerce(float), vol.Range(min=1, max=48))
     fields[vol.Optional("radiator_window_contacts", default=values["radiator_window_contacts"])] = selector.EntitySelector(
         selector.EntitySelectorConfig(domain="binary_sensor", multiple=True)
     )

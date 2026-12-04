@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an optional prolonged-open window bypass with a Home Assistant notification and automatic rearming after closure.
+
 - Show the last Zigbee contact for radiators with an enabled Zigbee2MQTT Last seen sensor in the full room card.
 - Add selective radiator pauses and an optional cooling pause for room-wide window contacts. A confirmed closed contact now waits 30 seconds before resuming by default. Set the close delay to zero for immediate recovery.
 
