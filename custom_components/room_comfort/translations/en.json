@@ -35,6 +35,12 @@
           "outdoor_hysteresis": "Outdoor gate hysteresis (°C)",
           "outdoor_timeout_minutes": "Outdoor sensor freshness limit (minutes)",
           "window_open_seconds": "Continuous open delay before pausing (seconds)",
+          "window_close_seconds": "Continuous closed delay before resuming (seconds)",
+          "window_pause_cooling": "Room-wide contacts also pause cooling",
+          "window_auto_bypass": "Bypass contacts that stay open too long and notify",
+          "window_auto_bypass_hours": "Continuous open time before bypassing (hours)",
+          "radiator_window_contacts": "Contacts for selected radiators (on = open)",
+          "window_radiators": "Radiators paused by the selected-radiator contacts",
           "presence_sensors": "Room presence/motion sensors (on = occupied)",
           "pause_heat_when_empty": "Pause heating when room is empty",
           "pause_cool_when_empty": "Pause AC cooling when room is empty",
@@ -44,6 +50,8 @@
       }
     },
     "error": {
+      "window_radiators_required": "Choose both contacts and radiators for selective pause.",
+      "window_radiators_not_assigned": "Choose only radiators assigned to this room.",
       "room_required": "Enter a room name and select at least one radiator.",
       "duplicate_device": "Select each device only once; the AC cannot also be a radiator.",
       "nested_room": "Select physical device entities, not another Room Comfort thermostat.",
@@ -90,6 +98,12 @@
           "outdoor_hysteresis": "Outdoor gate hysteresis (°C)",
           "outdoor_timeout_minutes": "Outdoor sensor freshness limit (minutes)",
           "window_open_seconds": "Continuous open delay before pausing (seconds)",
+          "window_close_seconds": "Continuous closed delay before resuming (seconds)",
+          "window_pause_cooling": "Room-wide contacts also pause cooling",
+          "window_auto_bypass": "Bypass contacts that stay open too long and notify",
+          "window_auto_bypass_hours": "Continuous open time before bypassing (hours)",
+          "radiator_window_contacts": "Contacts for selected radiators (on = open)",
+          "window_radiators": "Radiators paused by the selected-radiator contacts",
           "presence_sensors": "Room presence/motion sensors (on = occupied)",
           "pause_heat_when_empty": "Pause heating when room is empty",
           "pause_cool_when_empty": "Pause AC cooling when room is empty",
@@ -115,6 +129,8 @@
       }
     },
     "error": {
+      "window_radiators_required": "Choose both contacts and radiators for selective pause.",
+      "window_radiators_not_assigned": "Choose only radiators assigned to this room.",
       "room_required": "Enter a room name and select at least one radiator.",
       "duplicate_device": "Select each device only once; the AC cannot also be a radiator.",
       "nested_room": "Select physical device entities, not another Room Comfort thermostat.",

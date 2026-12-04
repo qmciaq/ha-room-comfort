@@ -4,30 +4,76 @@
 class RoomConditions:
     def __init__(self):
         self.open_since = {}
+        self.closed_since = {}
+        self.blocked_windows = set()
+        self.bypassed_windows = set()
+        self.resuming_windows = set()
         self.absent_since = None
         self.occupied = None
         self.next_check = None
         self.window_pending = False
 
-    def evaluate(self, *, windows, presence, now, mode, window_delay,
-                 pause_heat, pause_cool, heat_minutes, cool_minutes):
+    def _window_deadlines(self, windows, now, open_delay, close_delay, bypass_after):
         deadlines = []
         self.window_pending = False
-        window_blocked = False
-        for entity_id in list(self.open_since):
-            if windows.get(entity_id) != "on":
-                self.open_since.pop(entity_id)
+        self.resuming_windows.clear()
+        self.blocked_windows.intersection_update(windows)
+        if bypass_after is None:
+            self.bypassed_windows.clear()
+        else:
+            self.bypassed_windows.intersection_update(windows)
+        for entity_id in self.open_since.keys() - windows.keys():
+            del self.open_since[entity_id]
+        for entity_id in self.closed_since.keys() - windows.keys():
+            del self.closed_since[entity_id]
         for entity_id, value in windows.items():
-            if value not in ("on", "off"):
-                window_blocked = True  # Unknown window state cannot prove closed.
-            elif value == "on":
-                opened = self.open_since.setdefault(entity_id, now)
-                deadline = opened + window_delay
+            if value != "on":
+                self.open_since.pop(entity_id, None)
+            if value != "off":
+                self.closed_since.pop(entity_id, None)
+            if value == "off":
+                if entity_id not in self.blocked_windows and entity_id not in self.bypassed_windows:
+                    continue
+                deadline = self.closed_since.setdefault(entity_id, now) + close_delay
                 if now >= deadline:
-                    window_blocked = True
+                    self.bypassed_windows.discard(entity_id)
+                    self.blocked_windows.discard(entity_id)
+                    self.closed_since.pop(entity_id, None)
+                else:
+                    deadlines.append(deadline)
+                    if entity_id in self.blocked_windows:
+                        self.resuming_windows.add(entity_id)
+                continue
+            if value != "on":
+                self.blocked_windows.add(entity_id)
+                continue
+            if entity_id in self.bypassed_windows:
+                self.blocked_windows.discard(entity_id)
+                continue
+            opened_since = self.open_since.setdefault(entity_id, now)
+            if opened_since > now:
+                opened_since = self.open_since[entity_id] = now
+            if bypass_after is not None:
+                deadline = opened_since + bypass_after
+                if now >= deadline:
+                    self.blocked_windows.discard(entity_id)
+                    self.bypassed_windows.add(entity_id)
+                    continue
+                deadlines.append(deadline)
+            if entity_id not in self.blocked_windows:
+                deadline = opened_since + open_delay
+                if now >= deadline:
+                    self.blocked_windows.add(entity_id)
                 else:
                     deadlines.append(deadline)
                     self.window_pending = True
+        return deadlines
+
+    def evaluate(self, *, windows, presence, now, mode, window_delay,
+                 pause_heat, pause_cool, heat_minutes, cool_minutes,
+                 window_close_delay=0, room_windows=None, window_bypass_after=None):
+        deadlines = self._window_deadlines(windows, now, window_delay, window_close_delay, window_bypass_after)
+        window_blocked = bool(self.blocked_windows.intersection(windows if room_windows is None else room_windows))
         values = list(presence.values())
         self.occupied = True if "on" in values else False if values and all(v == "off" for v in values) else None
         if self.occupied is False:

@@ -67,7 +67,7 @@ AC boost. Cooling requires every radiator to report Off first. AC mode reversal
 requires an observed Off state and at least 180 seconds of off time by default.
 
 A room sensor that is invalid, unavailable, non-finite or stale requests reachable
-outputs Off. A selected window contact that is open or unavailable does the same.
+outputs Off. A room-wide contact that has stayed open through its delay or is unavailable pauses room heating and, by default, AC cooling. A selective contact pauses its assigned radiators only. A paused output becomes eligible again after its contacts report continuously closed for the configured close delay. An opt-in prolonged-open bypass removes only the affected contact from the pause, raises a Home Assistant notification and rearms the contact on a confirmed close.
 Boost is cancelled on those faults. Ordinary control resumes after recovery.
 
 An assigned AC that is unavailable blocks radiator heating: its cooling state

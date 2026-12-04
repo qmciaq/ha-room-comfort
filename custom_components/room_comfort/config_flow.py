@@ -70,6 +70,16 @@ def room_schema(values):
         fields[vol.Required(key, default=values[key])] = vol.All(vol.Coerce(float), vol.Range(min=5, max=30))
     fields[vol.Required("coming_home_mode", default=values["coming_home_mode"])] = selector.SelectSelector(selector.SelectSelectorConfig(options=["heat", "cool"]))
     fields[vol.Required("window_open_seconds", default=values["window_open_seconds"])] = vol.All(vol.Coerce(float), vol.Range(min=0, max=600))
+    fields[vol.Required("window_close_seconds", default=values["window_close_seconds"])] = vol.All(vol.Coerce(float), vol.Range(min=0, max=600))
+    fields[vol.Required("window_pause_cooling", default=values["window_pause_cooling"])] = selector.BooleanSelector()
+    fields[vol.Required("window_auto_bypass", default=values["window_auto_bypass"])] = selector.BooleanSelector()
+    fields[vol.Required("window_auto_bypass_hours", default=values["window_auto_bypass_hours"])] = vol.All(vol.Coerce(float), vol.Range(min=1, max=48))
+    fields[vol.Optional("radiator_window_contacts", default=values["radiator_window_contacts"])] = selector.EntitySelector(
+        selector.EntitySelectorConfig(domain="binary_sensor", multiple=True)
+    )
+    fields[vol.Optional("window_radiators", default=values["window_radiators"])] = selector.EntitySelector(
+        selector.EntitySelectorConfig(domain="climate", multiple=True)
+    )
     fields[vol.Optional("presence_sensors", default=values["presence_sensors"])] = selector.EntitySelector(selector.EntitySelectorConfig(domain="binary_sensor", multiple=True))
     for key in ("pause_heat_when_empty", "pause_cool_when_empty"):
         fields[vol.Required(key, default=values[key])] = selector.BooleanSelector()
@@ -82,6 +92,11 @@ def room_schema(values):
 def validate_room(hass, data, entry_id=None):
     if not data.get("name", "").strip() or not data.get("radiators"):
         return "room_required"
+    window_radiators = data["window_radiators"]
+    if bool(window_radiators) != bool(data["radiator_window_contacts"]):
+        return "window_radiators_required"
+    if not set(window_radiators).issubset(data["radiators"]):
+        return "window_radiators_not_assigned"
     devices = list(data["radiators"])
     ac = data.get("air_conditioner", "")
     if ac:

@@ -132,6 +132,33 @@ test('radiator details update when only the last-contact sensor changes',async()
   });
   assert.match(await contact.textContent(),/Last contact · Dec 1, 2026/);
 });
+test('selective window pauses label the chosen radiator and the return delay',async()=>{
+  await page.evaluate(()=>{
+    demo.replace('climate.salon',null,{window_paused_radiators:['climate.salon_radiator_1']});
+    demo.refresh();
+  });
+  assert.match(await salon().locator('.condition-note').textContent(),/Window pause · selected radiators/);
+  await salon().locator('summary').click();
+  assert.match(await salon().getByRole('button',{name:/Radiator · balcony/}).textContent(),/Window pause/);
+  await page.evaluate(()=>{
+    demo.replace('climate.salon',null,{window_resuming:true});
+    demo.refresh();
+  });
+  assert.match(await salon().locator('.condition-note').textContent(),/Windows closed · waiting to resume/);
+});
+test('a bypassed window stays visible and marks the room as needing attention',async()=>{
+  await page.evaluate(()=>{
+    const id='binary_sensor.demo_window';
+    demo.states[id]={entity_id:id,state:'on',attributes:{friendly_name:'Test Window'}};
+    demo.replace('climate.salon',null,{windows:[id],window_bypassed_contacts:[id]});
+    demo.refresh();
+  });
+  assert.match(await salon().locator('.condition-note').textContent(),/Contact bypassed/);
+  await salon().locator('summary').click();
+  assert.match(await salon().getByRole('button',{name:/Test Window/}).textContent(),/Contact bypassed/);
+  await page.getByRole('button',{name:'Needs attention',exact:true}).click();
+  assert.equal(await salon().count(),1);
+});
 test('filters and search select the correct rooms',async()=>{
   await page.getByRole('button',{name:'Cooling',exact:true}).click();
   assert.equal(await page.locator('room-comfort-card').count(),1);

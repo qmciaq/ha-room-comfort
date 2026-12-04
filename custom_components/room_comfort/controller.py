@@ -1,11 +1,13 @@
 """Room lifecycle, state persistence, and interlocked device commands."""
 
 import asyncio
+from dataclasses import replace
 from datetime import timedelta
 import logging
 from math import isfinite
 import time
 
+from homeassistant.components import persistent_notification
 from homeassistant.const import STATE_UNAVAILABLE, STATE_UNKNOWN, UnitOfTemperature
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
@@ -40,6 +42,7 @@ class RoomController:
         self.outdoor_status = None
         self.conditions = RoomConditions()
         self.condition_status = None
+        self.window_paused_radiators = set()
         self._condition_cancel = None
         self.pid = RoomPID(self.config["pid_kp"], self.config["pid_ki"], self.config["pid_kd"], self.config["pid_deadband"])
         self.heat_output = 0.0
@@ -123,6 +126,14 @@ class RoomController:
             if saved_mode in ("heat", "cool"):
                 self.coming_home_mode = saved_mode if self.ac else "heat"
             self._shutdown_pending = bool(saved.get("shutdown_pending", False))
+            self.conditions.bypassed_windows.update(saved.get("bypassed_windows", []))
+            if self.config["window_auto_bypass"]:
+                self.conditions.open_since.update(saved.get("window_open_since", {}))
+                # Core notifications are in memory. Publish active bypasses once per room load.
+                for entity_id in self.conditions.bypassed_windows.intersection(
+                    [*self.config["windows"], *self.config["radiator_window_contacts"]]
+                ):
+                    self._notify_window_bypass(entity_id)
         # A boost is deliberately never resumed after a restart.
         if self.ac:
             state = self._state(self.ac)
@@ -131,10 +142,37 @@ class RoomController:
     def _stored_settings(self):
         return {"mode": self.mode, "target": self.targets["home"], "targets": dict(self.targets), "enabled": self.enabled,
                 "shutdown_pending": self._shutdown_pending, "cool_targets": dict(self.cool_targets),
-                "coming_home_mode": self.coming_home_mode}
+                "coming_home_mode": self.coming_home_mode,
+                "bypassed_windows": sorted(self.conditions.bypassed_windows),
+                "window_open_since": dict(self.conditions.open_since) if self.config["window_auto_bypass"] else {}}
 
     def _save(self):
         self._store.async_delay_save(self._stored_settings, 1)
+
+    def _window_notification_id(self, entity_id):
+        return f"{DOMAIN}_window_{self.entry.entry_id}_{entity_id.replace('.', '_')}"
+
+    @callback
+    def _notify_window_bypass(self, entity_id):
+        hours = self.config["window_auto_bypass_hours"]
+        name = self.config["name"]
+        if self.hass.config.language.startswith("pl"):
+            title = f"Room Comfort · {name}: pominięto kontaktron"
+            message = (
+                f"`{entity_id}` zgłaszał ciągłe otwarcie przez {hours:g} godz. "
+                "Pauza z tego czujnika jest wyłączona. Sprawdź mocowanie kontaktronu i magnes. "
+                "Ochrona wróci po potwierdzonym zamknięciu."
+            )
+        else:
+            title = f"Room Comfort · {name}: contact bypassed"
+            message = (
+                f"`{entity_id}` reported continuously open for {hours:g} hours. "
+                "This contact no longer pauses climate control. Check its mounting and magnet. "
+                "Window protection will rearm after a confirmed close."
+            )
+        persistent_notification.async_create(
+            self.hass, message, title=title, notification_id=self._window_notification_id(entity_id)
+        )
 
     @property
     def temperature(self):
@@ -192,7 +230,7 @@ class RoomController:
 
     @callback
     def async_start(self):
-        watched = [self.config["temperature_sensor"], *self.devices, *self.config["windows"], *self.config["presence_sensors"], self.config["outdoor_sensor"]]
+        watched = [self.config["temperature_sensor"], *self.devices, *self.config["windows"], *self.config["radiator_window_contacts"], *self.config["presence_sensors"], self.config["outdoor_sensor"]]
         watched = [entity_id for entity_id in watched if entity_id]
         self._unsubscribers = [
             async_track_state_change_event(self.hass, watched, self._schedule),
@@ -319,18 +357,40 @@ class RoomController:
                 self._ac_off_since = self.now()
             self._last_ac_mode = state.state
         values = lambda ids: {eid: state.state if (state := self._state(eid)) else None for eid in ids}
+        room_windows = self.config["windows"]
+        radiator_contacts = self.config["radiator_window_contacts"]
+        pause_room = self.mode != "cool" or self.config["window_pause_cooling"]
+        bypass_after = self.config["window_auto_bypass_hours"] * 3600 if self.config["window_auto_bypass"] else None
+        previously_bypassed = set(self.conditions.bypassed_windows)
+        previous_open_since = dict(self.conditions.open_since) if bypass_after is not None else None
         self.condition_status = self.conditions.evaluate(
-            windows=values(self.config["windows"]), presence=values(self.config["presence_sensors"]),
-            now=self.now(), mode=self.mode, window_delay=self.config["window_open_seconds"],
+            windows=values([*room_windows, *radiator_contacts]),
+            room_windows=room_windows if pause_room else (),
+            presence=values(self.config["presence_sensors"]), now=self.now(), mode=self.mode,
+            window_delay=self.config["window_open_seconds"], window_close_delay=self.config["window_close_seconds"],
+            window_bypass_after=bypass_after,
             pause_heat=self.config["pause_heat_when_empty"] and self.profile != "prewarming",
             pause_cool=self.config["pause_cool_when_empty"] and self.profile != "prewarming",
             heat_minutes=self.config["heat_absence_minutes"], cool_minutes=self.config["cool_absence_minutes"],
         )
+        bypassed = self.conditions.bypassed_windows
+        for entity_id in bypassed - previously_bypassed:
+            self._notify_window_bypass(entity_id)
+        for entity_id in previously_bypassed - bypassed:
+            persistent_notification.async_dismiss(self.hass, self._window_notification_id(entity_id))
+        if previously_bypassed != bypassed or (bypass_after is not None and previous_open_since != self.conditions.open_since):
+            self._save()
         if self._condition_cancel:
             self._condition_cancel()
             self._condition_cancel = None
         if self.conditions.next_check and not self._stopped:
             self._condition_cancel = async_call_later(self.hass, max(.05, self.conditions.next_check-self.now()), self._schedule)
+        self.window_paused_radiators = (
+            set(self.radiators).intersection(self.config["window_radiators"])
+            if self.mode == "heat" and self.conditions.blocked_windows.intersection(radiator_contacts)
+            else set()
+        )
+        radiators_available = set(self.radiators) - self.window_paused_radiators
         window_open = self.condition_status == "window_open"
         self.demand = calculate_demand(
             mode=self.mode, temperature=self.temperature, target=self.target,
@@ -345,7 +405,8 @@ class RoomController:
         if self.demand.boost_finished:
             self.boost_until = None
         self._pid_active = (self.config["control_method"] == "pid" and self.mode == "heat"
-                            and self.temperature is not None and not self.condition_status and not self.outdoor_status)
+                            and self.temperature is not None and bool(radiators_available)
+                            and not self.condition_status and not self.outdoor_status)
         if self._pid_active:
             self.heat_output = self.pid.update(self.temperature, self.target, self.now())
             self.demand = Demand(radiator_heat=self.heat_output > .03, ac_mode=self.demand.ac_mode,
@@ -353,7 +414,10 @@ class RoomController:
                 boost_finished=self.demand.boost_finished)
         else:
             self.pid.reset()
-            self.heat_output = 1.0 if self.demand.radiator_heat else 0.0
+            self.heat_output = 1.0 if self.demand.radiator_heat and radiators_available else 0.0
+        if not radiators_available and self.demand.radiator_heat:
+            status = "window_open" if self.demand.ac_mode == "off" else self.demand.status
+            self.demand = replace(self.demand, radiator_heat=False, status=status)
         if self.enabled:
             self.status = self.demand.status
             await self._apply()
@@ -404,7 +468,11 @@ class RoomController:
         return all((state := self._state(eid)) is not None and state.state == "off" for eid in entity_ids)
 
     async def _apply(self):
-        desired = {entity_id: "heat" if self._pid_active or self.demand.radiator_heat else "off" for entity_id in self.radiators}
+        desired = {
+            entity_id: "heat" if entity_id not in self.window_paused_radiators
+            and (self._pid_active or self.demand.radiator_heat) else "off"
+            for entity_id in self.radiators
+        }
         if self.ac:
             desired[self.ac] = self.demand.ac_mode
         # Stop all unwanted or incompatible modes before sending any start command.

@@ -14,7 +14,8 @@ from unittest.mock import patch
 
 
 async def main():
-    from homeassistant.core import HomeAssistant
+    from homeassistant.core import HomeAssistant, callback
+    from homeassistant.components import persistent_notification
     from homeassistant.auth import auth_manager_from_config
     from homeassistant.bootstrap import async_load_base_functionality
     from homeassistant.config_entries import ConfigEntries
@@ -180,10 +181,14 @@ async def main():
             assert entry.runtime_data.demand.status == "outdoor_heat_blocked"
             assert entry.runtime_data.config["outdoor_policy"] == "inherit"
             hass.states.async_set("binary_sensor.test_window", "off")
+            hass.states.async_set("binary_sensor.test_local_window", "off")
             hass.states.async_set("binary_sensor.test_presence", "on")
             options = await hass.config_entries.options.async_init(entry.entry_id)
             room_options = {**entry.runtime_data.config, "windows": ["binary_sensor.test_window"],
-                            "window_open_seconds": .4, "presence_sensors": ["binary_sensor.test_presence"],
+                            "window_open_seconds": .4, "window_close_seconds": .2, "presence_sensors": ["binary_sensor.test_presence"],
+                            "radiator_window_contacts": ["binary_sensor.test_local_window"],
+                            "window_radiators": ["climate.test_radiator_1"],
+                            "window_auto_bypass": True, "window_auto_bypass_hours": 1,
                             "heat_absence_minutes": 0, "outdoor_policy": "custom", "outdoor_heat_below": 20}
             room_options = {key: value for key, value in room_options.items() if key not in ("outdoor_sensor", "air_conditioner") or value}
             changed = await hass.config_entries.options.async_configure(options["flow_id"], room_options)
@@ -198,6 +203,16 @@ async def main():
             await asyncio.sleep(.6)
             assert c.demand.status == "window_open", c.demand
             hass.states.async_set("binary_sensor.test_window", "off")
+            await c.async_evaluate()
+            assert hass.states.get(room.entity_id).attributes["window_resuming"]
+            await asyncio.sleep(.6)
+            assert c.demand.status != "window_open", c.demand
+            hass.states.async_set("binary_sensor.test_local_window", "on")
+            async with asyncio.timeout(3):
+                while c.window_paused_radiators != {"climate.test_radiator_1"}:
+                    await asyncio.sleep(.05)
+            assert c.condition_status is None
+            hass.states.async_set("binary_sensor.test_local_window", "off")
             hass.states.async_set("binary_sensor.test_presence", "off")
             await asyncio.sleep(.35)
             assert c.demand.status == "room_unoccupied", c.demand
@@ -205,6 +220,35 @@ async def main():
             await asyncio.sleep(.35)
             assert c.demand.status not in ("window_open", "room_unoccupied")
             assert c.enabled is False
+            received = []
+
+            @callback
+            def notice_changed(update_type, notifications):
+                received.append((update_type, notifications))
+
+            unsubscribe = persistent_notification.async_register_callback(hass, notice_changed)
+            contact = "binary_sensor.test_window"
+            try:
+                hass.states.async_set(contact, "on")
+                await c.async_evaluate()
+                with patch.object(c, "now", return_value=c.now() + 3601):
+                    await c.async_evaluate()
+                    await hass.async_block_till_done()
+                    assert hass.states.get(room.entity_id).attributes["window_bypassed_contacts"] == [contact]
+                    assert c.condition_status is None
+                    assert len(received) == 1, received
+                    notice_id, notice = next(iter(received[0][1].items()))
+                    assert contact in notice["message"]
+                    assert received[0][0] == persistent_notification.UpdateType.ADDED
+                hass.states.async_set(contact, "off")
+                async with asyncio.timeout(3):
+                    while c.conditions.bypassed_windows:
+                        await asyncio.sleep(.05)
+                await hass.async_block_till_done()
+                assert received[-1][0] == persistent_notification.UpdateType.REMOVED
+                assert notice_id in received[-1][1]
+            finally:
+                unsubscribe()
             print("Outdoor global/room forms, inherited sensor, actual delayed window callback and presence pause/resume passed.")
             print(f"HA {importlib.metadata.version('homeassistant')}: room and household flows, PID metadata, profile numbers, presence, vacation/prewarm switches, frontend and settings reload passed.")
         finally:
